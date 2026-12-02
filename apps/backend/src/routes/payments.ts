@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAdminAuth } from '../middleware/adminAuth.js';
 import {
   createPaymentSubmission,
+  getDashboardSnapshot,
   notifyTelegramAdmins,
   updatePaymentDecision
 } from '../lib/management.js';
@@ -46,6 +47,47 @@ function escapeHtml(text: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 }
+
+paymentsRouter.get('/my-status', (req, res) => {
+  const authHeader = req.header('authorization') ?? '';
+  if (!authHeader.startsWith('tma ')) {
+    return res.status(401).json({ ok: false, error: 'Missing Telegram auth.' });
+  }
+
+  try {
+    const telegramUser = verifyTelegramInitData(authHeader.slice(4));
+    const snapshot = getDashboardSnapshot();
+    const user = snapshot.users.find((u) => u.telegram_id === telegramUser.id);
+    if (!user) {
+      return res.json({ ok: true, paymentStatus: 'none', demoLink: null, expiryDate: null, plan: null });
+    }
+
+    const latestPayment = [...snapshot.payments]
+      .filter((p) => p.user_id === user.id)
+      .sort((a, b) => new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime())[0];
+
+    const activeSub = [...snapshot.subscriptions]
+      .filter((s) => s.user_id === user.id && (s.status === 'active' || s.status === 'trial'))
+      .sort((a, b) => new Date(b.expiry_date).getTime() - new Date(a.expiry_date).getTime())[0];
+
+    return res.json({
+      ok: true,
+      paymentStatus: latestPayment?.status ?? 'none',
+      transactionRef: latestPayment?.transaction_ref ?? null,
+      paymentMethod: latestPayment?.payment_method ?? null,
+      submittedAt: latestPayment?.submitted_at ?? null,
+      demoLink: activeSub?.demo_link ?? null,
+      expiryDate: activeSub?.expiry_date ?? null,
+      plan: activeSub?.plan ?? latestPayment?.plan ?? null,
+      subscriptionStatus: activeSub?.status ?? 'inactive'
+    });
+  } catch (error) {
+    return res.status(401).json({
+      ok: false,
+      error: error instanceof Error ? error.message : 'Telegram auth failed.'
+    });
+  }
+});
 
 paymentsRouter.post('/submit', async (req, res) => {
   const startedAt = Date.now();
@@ -102,7 +144,6 @@ paymentsRouter.post('/submit', async (req, res) => {
       const caption =
         `💳 <b>NEW PAYMENT SUBMISSION</b>\n\n` +
         `👤 <b>User:</b> ${escapeHtml(fullName)} (${usernameStr})\n` +
-        `🆔 <b>Telegram ID:</b> <code>${telegramUser.id}</code>\n` +
         `📡 <b>Network:</b> ${escapeHtml(networkStr)}\n` +
         `📱 <b>Device:</b> ${escapeHtml(deviceStr)}\n` +
         `📦 <b>Plan:</b> ${escapeHtml(parsed.data.plan.toUpperCase())} (${result.payment.amount} ETB)\n` +
@@ -154,7 +195,7 @@ paymentsRouter.post('/:id/decision', requireAdminAuth, async (req, res) => {
       parsed.data.decision,
       adminRequest.admin?.username ?? 'admin'
     );
-    return res.json({ ok: true, payment: result.payment, user: result.user });
+    return res.json({ ok: true, payment: result.payment, user: result.user, demoLink: result.demoLink });
   } catch (error) {
     return res.status(400).json({
       ok: false,

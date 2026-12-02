@@ -114,7 +114,7 @@ async function compressImageToDataUrl(file: File, maxBytes = 800_000): Promise<s
 export default function App() {
   const [activeTab, setActiveTab] = useState('welcome');
   const [selectedNetwork, setSelectedNetwork] = useState('ethio');
-  const [selectedDevice, setSelectedDevice] = useState('android');
+  const [selectedDevice, setSelectedDevice] = useState<string>('');
   const [selectedPlan, setSelectedPlan] = useState<'trial' | 'weekly' | 'monthly'>('monthly');
   const [copiedDns, setCopiedDns] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('telebirr');
@@ -901,6 +901,11 @@ function ScreenPayment({
       valid = false;
     }
 
+    if (!selectedDevice || !['android', 'iphone'].includes(selectedDevice)) {
+      setTransactionError('Please select Android or iPhone before submitting your payment.');
+      valid = false;
+    }
+
     if (!valid) return;
 
     const initData = typeof telegramInitData === 'string' ? telegramInitData : '';
@@ -940,7 +945,9 @@ function ScreenPayment({
       amount: checkoutAmount,
       paymentMethod,
       transactionRef: txnRef.trim(),
-      paymentProof: proofUri
+      paymentProof: proofUri,
+      network: selectedNetwork,
+      device: selectedDevice
     };
 
     setIsSubmitting(true);
@@ -1427,7 +1434,7 @@ function ScreenExpired({ setActiveTab }: { setActiveTab: (tab: string) => void }
         </div>
 
         <div className="p-4 rounded-2xl bg-[#0f1524] border border-slate-800 opacity-60 mb-4">
-          <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block mb-1">Inactive Personal DNS Address</span>
+          <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block mb-2">Individual DNS Access</span>
           <div className="text-xs font-mono text-slate-500 line-through">ethio-pro-892.nexboost.net</div>
         </div>
 

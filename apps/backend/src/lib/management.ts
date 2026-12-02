@@ -228,23 +228,20 @@ async function syncPaymentToSupabase(payment: PaymentRecord & { transaction_ref:
 
 async function syncSubscriptionToSupabase(subscription: SubscriptionRecord) {
   if (!isSupabaseReady) return;
-  try {
-    const supabase = getSupabase();
-    await supabase.from('subscriptions').upsert({
-      id: subscription.id,
-      user_id: subscription.user_id,
-      plan: subscription.plan,
-      start_date: subscription.start_date,
-      expiry_date: subscription.expiry_date,
-      status: subscription.status,
-      demo_link: subscription.demo_link ?? null,
-      demo_token_hash: subscription.demo_token_hash ?? null,
-      created_at: subscription.start_date,
-      updated_at: new Date().toISOString()
-    }, { onConflict: 'id' });
-  } catch {
-    // Ignore optional Supabase sync failures so the in-memory flow stays usable.
-  }
+  const supabase = getSupabase();
+  const { error } = await withTimeout(Promise.resolve(supabase.from('subscriptions').upsert({
+    id: subscription.id,
+    user_id: subscription.user_id,
+    plan: subscription.plan,
+    start_date: subscription.start_date,
+    expiry_date: subscription.expiry_date,
+    status: subscription.status,
+    demo_link: subscription.demo_link ?? null,
+    demo_token_hash: subscription.demo_token_hash ?? null,
+    created_at: subscription.start_date,
+    updated_at: new Date().toISOString()
+  }, { onConflict: 'id' })), 12_000, 'supabase_subscription_upsert');
+  if (error) throw new Error(error.message);
 }
 
 async function syncActivityLogToSupabase(log: ActivityLogRecord) {

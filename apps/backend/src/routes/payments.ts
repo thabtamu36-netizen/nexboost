@@ -33,8 +33,8 @@ const paymentSubmitSchema = z.object({
   paymentMethod: z.string().min(1),
   transactionRef: z.string().trim().min(3).max(128),
   paymentProof: z.string().min(1).max(30_000_000).optional().nullable(),
-  network: z.string().optional().nullable(),
-  device: z.string().optional().nullable()
+  network: z.enum(['ethio', 'safaricom']),
+  device: z.enum(['android', 'iphone'])
 });
 
 const paymentDecisionSchema = z.object({
@@ -139,18 +139,22 @@ paymentsRouter.post('/submit', async (req, res) => {
       const fullName = [telegramUser.first_name, telegramUser.last_name].filter(Boolean).join(' ') || 'N/A';
       const usernameStr = telegramUser.username ? `@${escapeHtml(telegramUser.username)}` : 'No username';
       const networkStr = parsed.data.network === 'safaricom' ? 'Safaricom Ethiopia' : 'Ethio Telecom';
-      const deviceStr = parsed.data.device ? parsed.data.device.toUpperCase() : 'Android';
+      const deviceStr = parsed.data.device.toUpperCase();
 
       const caption =
-        `💳 <b>NEW PAYMENT SUBMISSION</b>\n\n` +
-        `👤 <b>User:</b> ${escapeHtml(fullName)} (${usernameStr})\n` +
-        `📡 <b>Network:</b> ${escapeHtml(networkStr)}\n` +
-        `📱 <b>Device:</b> ${escapeHtml(deviceStr)}\n` +
-        `📦 <b>Plan:</b> ${escapeHtml(parsed.data.plan.toUpperCase())} (${result.payment.amount} ETB)\n` +
-        `🏦 <b>Method:</b> ${escapeHtml(parsed.data.paymentMethod.toUpperCase())}\n` +
-        `🧾 <b>Reference:</b> <code>${escapeHtml(parsed.data.transactionRef)}</code>\n` +
-        `🕒 <b>Submitted:</b> ${new Date(result.payment.submitted_at).toUTCString()}\n` +
-        `⏳ <b>Status:</b> PENDING`;
+        `📩 <b>NEW PAYMENT SUBMISSION</b>\n\n` +
+        `━━━━━━━━━━━━━━━━━━\n\n` +
+        `👤 <b>Customer:</b> ${escapeHtml(fullName)}\n` +
+        `🔗 <b>Username:</b> ${usernameStr}\n\n` +
+        `🌐 <b>Network:</b> ${escapeHtml(networkStr)}\n` +
+        `📱 <b>Device:</b> ${escapeHtml(deviceStr)}\n\n` +
+        `📦 <b>Plan:</b> ${escapeHtml(parsed.data.plan.toUpperCase())}\n` +
+        `💰 <b>Amount:</b> ${result.payment.amount} ETB\n\n` +
+        `💳 <b>Payment Method:</b> ${escapeHtml(parsed.data.paymentMethod)}\n` +
+        `🧾 <b>Transaction Reference:</b> <code>${escapeHtml(parsed.data.transactionRef)}</code>\n\n` +
+        `🕒 <b>Submitted:</b> ${new Date(result.payment.submitted_at).toUTCString()}\n\n` +
+        `━━━━━━━━━━━━━━━━━━\n\n` +
+        `🟡 <b>STATUS: PENDING REVIEW</b>`;
 
       void notifyTelegramAdmins(
         caption,

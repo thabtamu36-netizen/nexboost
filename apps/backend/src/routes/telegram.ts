@@ -1,4 +1,4 @@
-﻿import { Router } from 'express';
+import { Router } from 'express';
 import { env, getAdminChatIds } from '../config/env.js';
 import {
   getAdminOverview,
@@ -38,26 +38,25 @@ async function sendReceiptCardToChat(chatId: string, item: any) {
 
   const fullName = [item.user?.first_name, item.user?.last_name].filter(Boolean).join(' ') || 'N/A';
   const usernameStr = item.user?.username ? `@${escapeHtml(item.user.username)}` : 'No username';
-  const tgId = item.user?.telegram_id ?? 'Unknown';
+
   const networkStr = item.network === 'safaricom' ? 'Safaricom Ethiopia' : 'Ethio Telecom';
-  const deviceStr = item.device ? String(item.device).toUpperCase() : 'Android';
+  const deviceStr = item.device ? String(item.device).toUpperCase() : 'NOT SELECTED';
 
   const caption =
-    `🧾 <b>PAYMENT RECORD (${String(item.status).toUpperCase()})</b>\n\n` +
-    `👤 <b>User:</b> ${escapeHtml(fullName)} (${usernameStr})\n` +
-    `🆔 <b>Telegram ID:</b> <code>${tgId}</code>\n` +
-    `📡 <b>Network:</b> ${escapeHtml(networkStr)}\n` +
-    `📱 <b>Device:</b> ${escapeHtml(deviceStr)}\n` +
-    `📦 <b>Plan:</b> ${escapeHtml(String(item.plan ?? 'monthly').toUpperCase())} (${item.amount} ETB)\n` +
-    `🏦 <b>Method:</b> ${escapeHtml(String(item.payment_method).toUpperCase())}\n` +
-    `🔢 <b>Reference:</b> <code>${escapeHtml(item.transaction_ref ?? 'N/A')}</code>\n` +
-    `🕒 <b>Submitted:</b> ${new Date(item.submitted_at).toUTCString()}`;
+    `?? <b>PAYMENT RECORD (${String(item.status).toUpperCase()})</b>\n\n` +
+    `?? <b>User:</b> ${escapeHtml(fullName)} (${usernameStr})\n` +
+    `?? <b>Network:</b> ${escapeHtml(networkStr)}\n` +
+    `?? <b>Device:</b> ${escapeHtml(deviceStr)}\n` +
+    `?? <b>Plan:</b> ${escapeHtml(String(item.plan ?? 'monthly').toUpperCase())} (${item.amount} ETB)\n` +
+    `?? <b>Method:</b> ${escapeHtml(String(item.payment_method).toUpperCase())}\n` +
+    `?? <b>Reference:</b> <code>${escapeHtml(item.transaction_ref ?? 'N/A')}</code>\n` +
+    `?? <b>Submitted:</b> ${new Date(item.submitted_at).toUTCString()}`;
 
   const inlineKeyboard =
     item.status === 'pending'
       ? [[
-          { text: '✅ Approve & Send Demo DNS', callback_data: `approve:${item.id}` },
-          { text: '❌ Reject Payment', callback_data: `reject:${item.id}` }
+          { text: '? Approve & Send Demo DNS', callback_data: `approve:${item.id}` },
+          { text: '? Reject Payment', callback_data: `reject:${item.id}` }
         ]]
       : [];
 
@@ -86,7 +85,7 @@ async function sendReceiptCardToChat(chatId: string, item: any) {
   } else {
     await sendTelegram('sendMessage', {
       chat_id: chatId,
-      text: `${caption}\n\n⚠️ <i>No screenshot attached to this record.</i>`,
+      text: `${caption}\n\n?? <i>No screenshot attached to this record.</i>`,
       parse_mode: 'HTML',
       reply_markup: inlineKeyboard.length > 0 ? { inline_keyboard: inlineKeyboard } : undefined
     });
@@ -96,16 +95,14 @@ async function sendReceiptCardToChat(chatId: string, item: any) {
 function adminMainMenuKeyboard() {
   return {
     inline_keyboard: [
-      [{ text: '⏳ Pending Payments', callback_data: 'admin:payments:pending' }],
       [
-        { text: '✅ Approved Payments', callback_data: 'admin:payments:approved' },
-        { text: '❌ Rejected Payments', callback_data: 'admin:payments:rejected' }
+        { text: '?? Pending Payments', callback_data: 'admin:payments:pending' },
+        { text: '? Approved Payments', callback_data: 'admin:payments:approved' }
       ],
       [
-        { text: '👥 All Users', callback_data: 'admin:users' },
-        { text: '🌐 Demo DNS Management', callback_data: 'admin:dns:menu' }
-      ],
-      [{ text: '👤 Admin Profile', callback_data: 'admin:profile' }]
+        { text: '? Rejected Payments', callback_data: 'admin:payments:rejected' },
+        { text: '?? All Users', callback_data: 'admin:users' }
+      ]
     ]
   };
 }
@@ -127,10 +124,10 @@ telegramRouter.post('/webhook', async (req, res) => {
 
     if (text === '/start' || text.startsWith('/start ')) {
       const keyboard: any[][] = [
-        [{ text: '🚀 Open NEXBOOST Mini App', web_app: { url: env.MINIAPP_BASE_URL } }]
+        [{ text: '?? Open NEXBOOST Mini App', web_app: { url: env.MINIAPP_BASE_URL } }]
       ];
       if (isAdmin(senderId)) {
-        keyboard.push([{ text: '🛡️ Admin Control Panel', callback_data: 'admin:home' }]);
+        keyboard.push([{ text: '??? Admin Control Panel', callback_data: 'admin:home' }]);
       }
 
       await sendTelegram('sendMessage', {
@@ -145,7 +142,7 @@ telegramRouter.post('/webhook', async (req, res) => {
       if (!isAdmin(senderId)) {
         await sendTelegram('sendMessage', {
           chat_id: chatId,
-          text: `⛔ Not authorized. Your Telegram ID is: <code>${escapeHtml(senderId)}</code>`,
+          text: `? Not authorized. Your Telegram ID is: <code>${escapeHtml(senderId)}</code>`,
           parse_mode: 'HTML'
         });
         return res.json({ ok: true });
@@ -155,12 +152,12 @@ telegramRouter.post('/webhook', async (req, res) => {
       await sendTelegram('sendMessage', {
         chat_id: chatId,
         text:
-          `🛡️ <b>NEXBOOST ADMIN PANEL</b>\n\n` +
-          `👥 Total Users: <b>${stats.totalUsers}</b>\n` +
-          `⏳ Pending Payments: <b>${stats.pendingPayments}</b>\n` +
-          `✅ Approved Payments: <b>${stats.approvedPayments}</b>\n` +
-          `❌ Rejected Payments: <b>${stats.rejectedPayments}</b>\n` +
-          `🌐 Active Demo DNS: <b>${stats.activeDns}</b>`,
+          `??? <b>NEXBOOST ADMIN PANEL</b>\n\n` +
+          `?? Total Users: <b>${stats.totalUsers}</b>\n` +
+          `? Pending Payments: <b>${stats.pendingPayments}</b>\n` +
+          `? Approved Payments: <b>${stats.approvedPayments}</b>\n` +
+          `? Rejected Payments: <b>${stats.rejectedPayments}</b>\n` +
+          `?? Active Demo DNS: <b>${stats.activeDns}</b>`,
         parse_mode: 'HTML',
         reply_markup: adminMainMenuKeyboard()
       });
@@ -199,12 +196,12 @@ telegramRouter.post('/webhook', async (req, res) => {
       await sendTelegram('sendMessage', {
         chat_id: chatId,
         text:
-          `🛡️ <b>NEXBOOST ADMIN PANEL</b>\n\n` +
-          `👥 Total Users: <b>${stats.totalUsers}</b>\n` +
-          `⏳ Pending Payments: <b>${stats.pendingPayments}</b>\n` +
-          `✅ Approved Payments: <b>${stats.approvedPayments}</b>\n` +
-          `❌ Rejected Payments: <b>${stats.rejectedPayments}</b>\n` +
-          `🌐 Active Demo DNS: <b>${stats.activeDns}</b>`,
+          `??? <b>NEXBOOST ADMIN PANEL</b>\n\n` +
+          `?? Total Users: <b>${stats.totalUsers}</b>\n` +
+          `? Pending Payments: <b>${stats.pendingPayments}</b>\n` +
+          `? Approved Payments: <b>${stats.approvedPayments}</b>\n` +
+          `? Rejected Payments: <b>${stats.rejectedPayments}</b>\n` +
+          `?? Active Demo DNS: <b>${stats.activeDns}</b>`,
         parse_mode: 'HTML',
         reply_markup: adminMainMenuKeyboard()
       });
@@ -222,7 +219,7 @@ telegramRouter.post('/webhook', async (req, res) => {
           chat_id: chatId,
           text: `No <b>${escapeHtml(status.toUpperCase())}</b> payments found.`,
           parse_mode: 'HTML',
-          reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Admin Menu', callback_data: 'admin:home' }]] }
+          reply_markup: { inline_keyboard: [[{ text: '?? Back to Admin Menu', callback_data: 'admin:home' }]] }
         });
         return res.json({ ok: true });
       }
@@ -239,14 +236,14 @@ telegramRouter.post('/webhook', async (req, res) => {
       const stats = getAdminOverview();
       const lines = stats.users.slice(0, 20).map((u, idx) => {
         const uname = u.username ? `@${escapeHtml(u.username)}` : escapeHtml(u.first_name ?? 'User');
-        return `${idx + 1}. ${uname} (<code>${u.telegram_id}</code>) — <b>${escapeHtml(u.subStatus)}</b>`;
+        return `${idx + 1}. ${uname} (<code>${u.telegram_id}</code>) � <b>${escapeHtml(u.subStatus)}</b>`;
       });
 
       await sendTelegram('sendMessage', {
         chat_id: chatId,
-        text: `👥 <b>ALL REGISTERED USERS (${stats.totalUsers})</b>\n\n${lines.join('\n') || 'No users yet.'}`,
+        text: `?? <b>ALL REGISTERED USERS (${stats.totalUsers})</b>\n\n${lines.join('\n') || 'No users yet.'}`,
         parse_mode: 'HTML',
-        reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Admin Menu', callback_data: 'admin:home' }]] }
+        reply_markup: { inline_keyboard: [[{ text: '?? Back to Admin Menu', callback_data: 'admin:home' }]] }
       });
       return res.json({ ok: true });
     }
@@ -257,13 +254,13 @@ telegramRouter.post('/webhook', async (req, res) => {
       await sendTelegram('sendMessage', {
         chat_id: chatId,
         text:
-          `👤 <b>ADMIN PROFILE</b>\n\n` +
-          `• Admin Name: ${escapeHtml(callback.from?.first_name ?? 'Admin')}\n` +
-          `• Username: ${callback.from?.username ? '@' + escapeHtml(callback.from.username) : 'N/A'}\n` +
-          `• Admin Telegram ID: <code>${adminId}</code>\n` +
-          `• Role: Super Admin (Verified)`,
+          `?? <b>ADMIN PROFILE</b>\n\n` +
+          `� Admin Name: ${escapeHtml(callback.from?.first_name ?? 'Admin')}\n` +
+          `� Username: ${callback.from?.username ? '@' + escapeHtml(callback.from.username) : 'N/A'}\n` +
+          `� Admin Telegram ID: <code>${adminId}</code>\n` +
+          `� Role: Super Admin (Verified)`,
         parse_mode: 'HTML',
-        reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Admin Menu', callback_data: 'admin:home' }]] }
+        reply_markup: { inline_keyboard: [[{ text: '?? Back to Admin Menu', callback_data: 'admin:home' }]] }
       });
       return res.json({ ok: true });
     }
@@ -273,16 +270,16 @@ telegramRouter.post('/webhook', async (req, res) => {
       await sendTelegram('answerCallbackQuery', { callback_query_id: callback.id });
       await sendTelegram('sendMessage', {
         chat_id: chatId,
-        text: '🌐 <b>DEMO DNS MANAGEMENT</b>\nSelect a filter to manage user demo access:',
+        text: '?? <b>DEMO DNS MANAGEMENT</b>\nSelect a filter to manage user demo access:',
         parse_mode: 'HTML',
         reply_markup: {
           inline_keyboard: [
-            [{ text: '🟢 Active Demo Users', callback_data: 'admin:dns:list:active' }],
+            [{ text: '?? Active Demo Users', callback_data: 'admin:dns:list:active' }],
             [
-              { text: '⌛ Expired Users', callback_data: 'admin:dns:list:expired' },
-              { text: '🚫 Revoked Users', callback_data: 'admin:dns:list:revoked' }
+              { text: '? Expired Users', callback_data: 'admin:dns:list:expired' },
+              { text: '?? Revoked Users', callback_data: 'admin:dns:list:revoked' }
             ],
-            [{ text: '⬅️ Back to Admin Menu', callback_data: 'admin:home' }]
+            [{ text: '?? Back to Admin Menu', callback_data: 'admin:home' }]
           ]
         }
       });
@@ -300,7 +297,7 @@ telegramRouter.post('/webhook', async (req, res) => {
           chat_id: chatId,
           text: `No <b>${escapeHtml(filter.toUpperCase())}</b> Demo DNS users found.`,
           parse_mode: 'HTML',
-          reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to DNS Menu', callback_data: 'admin:dns:menu' }]] }
+          reply_markup: { inline_keyboard: [[{ text: '?? Back to DNS Menu', callback_data: 'admin:dns:menu' }]] }
         });
         return res.json({ ok: true });
       }
@@ -310,7 +307,7 @@ telegramRouter.post('/webhook', async (req, res) => {
         await sendTelegram('sendMessage', {
           chat_id: chatId,
           text:
-            `🌐 <b>DEMO DNS (${filter.toUpperCase()})</b>\n` +
+            `?? <b>DEMO DNS (${filter.toUpperCase()})</b>\n` +
             `- User: ${uname} (<code>${entry.user?.telegram_id}</code>)\n` +
             `- Plan: ${escapeHtml(entry.plan)}\n` +
             `- Demo Link: <code>${escapeHtml(entry.demoLink ?? 'Not generated')}</code>\n` +
@@ -319,11 +316,11 @@ telegramRouter.post('/webhook', async (req, res) => {
           reply_markup: {
             inline_keyboard: [
               [
-                { text: '🔄 Generate / Resend Link', callback_data: `dns:resend:${entry.user_id}` },
-                { text: '➕ Renew +30d', callback_data: `dns:renew:${entry.user_id}` }
+                { text: '?? Generate / Resend Link', callback_data: `dns:resend:${entry.user_id}` },
+                { text: '? Renew +30d', callback_data: `dns:renew:${entry.user_id}` }
               ],
               [
-                { text: '🚫 Revoke Access', callback_data: `dns:revoke:${entry.user_id}` }
+                { text: '?? Revoke Access', callback_data: `dns:revoke:${entry.user_id}` }
               ]
             ]
           }
@@ -341,7 +338,7 @@ telegramRouter.post('/webhook', async (req, res) => {
           await sendTelegram('answerCallbackQuery', { callback_query_id: callback.id, text: 'Demo DNS sent to user!' });
           await sendTelegram('sendMessage', {
             chat_id: chatId,
-            text: `✅ Demo DNS link generated & sent to user:\n<code>${escapeHtml(resObj.demoLink)}</code>`,
+            text: `? Demo DNS link generated & sent to user:\n<code>${escapeHtml(resObj.demoLink)}</code>`,
             parse_mode: 'HTML'
           });
         } else if (dnsAction === 'renew') {
@@ -349,7 +346,7 @@ telegramRouter.post('/webhook', async (req, res) => {
           await sendTelegram('answerCallbackQuery', { callback_query_id: callback.id, text: 'Renewed for 30 days!' });
           await sendTelegram('sendMessage', {
             chat_id: chatId,
-            text: `✅ Subscription renewed (+30 days) & Demo DNS sent:\n<code>${escapeHtml(resObj.demoLink)}</code>`,
+            text: `? Subscription renewed (+30 days) & Demo DNS sent:\n<code>${escapeHtml(resObj.demoLink)}</code>`,
             parse_mode: 'HTML'
           });
         } else if (dnsAction === 'revoke') {
@@ -357,7 +354,7 @@ telegramRouter.post('/webhook', async (req, res) => {
           await sendTelegram('answerCallbackQuery', { callback_query_id: callback.id, text: 'Demo access revoked.' });
           await sendTelegram('sendMessage', {
             chat_id: chatId,
-            text: `🚫 Demo DNS access revoked for user <code>${escapeHtml(targetUserId)}</code>.`,
+            text: `?? Demo DNS access revoked for user <code>${escapeHtml(targetUserId)}</code>.`,
             parse_mode: 'HTML'
           });
         }
@@ -394,8 +391,8 @@ telegramRouter.post('/webhook', async (req, res) => {
         const userLabel = result.user?.username ? `@${escapeHtml(result.user.username)}` : `ID ${result.user?.telegram_id}`;
         const statusMsg =
           action === 'approve'
-            ? `✅ <b>APPROVED</b> by Admin (<code>${adminId}</code>)\nUser: ${userLabel}\nDemo Link Sent: <code>${escapeHtml(result.demoLink ?? '')}</code>`
-            : `❌ <b>REJECTED</b> by Admin (<code>${adminId}</code>)\nUser: ${userLabel}`;
+            ? `? <b>APPROVED</b> by Admin (<code>${adminId}</code>)\nUser: ${userLabel}\nDemo Link Sent: <code>${escapeHtml(result.demoLink ?? '')}</code>`
+            : `? <b>REJECTED</b> by Admin (<code>${adminId}</code>)\nUser: ${userLabel}`;
         await sendTelegram('sendMessage', {
           chat_id: chatId,
           text: statusMsg,

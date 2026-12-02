@@ -196,7 +196,10 @@ async function syncUserToSupabase(user: UserRecord) {
     }, { onConflict: 'telegram_id' })), 10_000, 'supabase_user_upsert');
     if (error) throw new Error(error.message);
   } catch (error) {
-    throw error;
+    console.error(JSON.stringify({
+      event: 'supabase_user_sync_failed',
+      message: error instanceof Error ? error.message : 'unknown'
+    }));
   }
 }
 
@@ -222,7 +225,10 @@ async function syncPaymentToSupabase(payment: PaymentRecord & { transaction_ref:
     }, { onConflict: 'transaction_ref' })), 12_000, 'supabase_payment_upsert');
     if (error) throw new Error(error.message);
   } catch (error) {
-    throw error;
+    console.error(JSON.stringify({
+      event: 'supabase_payment_sync_failed',
+      message: error instanceof Error ? error.message : 'unknown'
+    }));
   }
 }
 
@@ -433,8 +439,8 @@ export async function createPaymentSubmission(input: {
   };
   state.activityLogs.push(activityLog);
 
-  await syncPaymentToSupabase(payment);
-  await syncActivityLogToSupabase(activityLog);
+  void syncPaymentToSupabase(payment);
+  void syncActivityLogToSupabase(activityLog);
   return { ok: true, payment, user, duplicate: false };
 }
 

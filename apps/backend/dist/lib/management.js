@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { env, getAdminChatIds, isSupabaseReady } from '../config/env.js';
 import { getSupabase } from './supabase.js';
 export const PLANS = {
@@ -25,6 +25,25 @@ function withTimeout(promise, ms, label) {
             reject(error);
         });
     });
+}
+function generateDemoDnsCredentials(prefix = 'ethio-demo') {
+    const token = randomBytes(12).toString('hex');
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const rawDomain = env.DEMO_DNS_DOMAIN;
+    const baseDomain = typeof rawDomain === 'string' && rawDomain.trim()
+        ? rawDomain.trim().replace(/^https?:\/\//, '').replace(/\/$/, '')
+        : 'demo.nexboost.net';
+    const demoLink = `https://${baseDomain}/dns-query/${prefix}-${token.slice(0, 10)}`;
+    return { demoLink, tokenHash };
+}
+function expireOutdatedSubscriptions() {
+    const nowMs = Date.now();
+    for (const sub of state.subscriptions) {
+        if ((sub.status === 'active' || sub.status === 'trial') && new Date(sub.expiry_date).getTime() <= nowMs) {
+            sub.status = 'expired';
+            void syncSubscriptionToSupabase(sub);
+        }
+    }
 }
 export async function hydrateStateFromSupabase() {
     if (!isSupabaseReady) {
@@ -62,7 +81,10 @@ export async function hydrateStateFromSupabase() {
                 status: payment.status,
                 approved_by: payment.approved_by ?? null,
                 decision_note: payment.decision_note ?? null,
-                transaction_ref: payment.transaction_ref
+                transaction_ref: payment.transaction_ref,
+                plan: payment.plan ?? undefined,
+                network: payment.network ?? null,
+                device: payment.device ?? null
             }));
         }
         if (subscriptionsResult.data) {
@@ -72,7 +94,9 @@ export async function hydrateStateFromSupabase() {
                 plan: subscription.plan,
                 start_date: subscription.start_date,
                 expiry_date: subscription.expiry_date,
-                status: subscription.status
+                status: subscription.status,
+                demo_link: subscription.demo_link ?? null,
+                demo_token_hash: subscription.demo_token_hash ?? null
             }));
         }
         if (activityLogsResult.data) {
@@ -91,9 +115,8 @@ export async function hydrateStateFromSupabase() {
     }
 }
 async function syncUserToSupabase(user) {
-    if (!isSupabaseReady) {
+    if (!isSupabaseReady)
         return;
-    }
     try {
         const supabase = getSupabase();
         const { error } = await withTimeout(Promise.resolve(supabase.from('users').upsert({
@@ -110,13 +133,15 @@ async function syncUserToSupabase(user) {
             throw new Error(error.message);
     }
     catch (error) {
-        throw error;
+        console.error(JSON.stringify({
+            event: 'supabase_user_sync_failed',
+            message: error instanceof Error ? error.message : 'unknown'
+        }));
     }
 }
 async function syncPaymentToSupabase(payment) {
-    if (!isSupabaseReady) {
+    if (!isSupabaseReady)
         return;
-    }
     try {
         const supabase = getSupabase();
         const { error } = await withTimeout(Promise.resolve(supabase.from('payments').upsert({
@@ -131,40 +156,42 @@ async function syncPaymentToSupabase(payment) {
             decision_note: payment.decision_note,
             transaction_ref: payment.transaction_ref,
             plan: payment.plan,
+            network: payment.network ?? null,
+            device: payment.device ?? null,
             created_at: payment.submitted_at
         }, { onConflict: 'transaction_ref' })), 12_000, 'supabase_payment_upsert');
         if (error)
             throw new Error(error.message);
     }
     catch (error) {
-        throw error;
+        console.error(JSON.stringify({
+            event: 'supabase_payment_sync_failed',
+            message: error instanceof Error ? error.message : 'unknown'
+        }));
     }
 }
 async function syncSubscriptionToSupabase(subscription) {
-    if (!isSupabaseReady) {
+    if (!isSupabaseReady)
         return;
-    }
-    try {
-        const supabase = getSupabase();
-        await supabase.from('subscriptions').upsert({
-            id: subscription.id,
-            user_id: subscription.user_id,
-            plan: subscription.plan,
-            start_date: subscription.start_date,
-            expiry_date: subscription.expiry_date,
-            status: subscription.status,
-            created_at: subscription.start_date,
-            updated_at: subscription.start_date
-        }, { onConflict: 'id' });
-    }
-    catch {
-        // Ignore optional Supabase sync failures so the in-memory flow stays usable.
-    }
+    const supabase = getSupabase();
+    const { error } = await withTimeout(Promise.resolve(supabase.from('subscriptions').upsert({
+        id: subscription.id,
+        user_id: subscription.user_id,
+        plan: subscription.plan,
+        start_date: subscription.start_date,
+        expiry_date: subscription.expiry_date,
+        status: subscription.status,
+        demo_link: subscription.demo_link ?? null,
+        demo_token_hash: subscription.demo_token_hash ?? null,
+        created_at: subscription.start_date,
+        updated_at: new Date().toISOString()
+    }, { onConflict: 'id' })), 12_000, 'supabase_subscription_upsert');
+    if (error)
+        throw new Error(error.message);
 }
 async function syncActivityLogToSupabase(log) {
-    if (!isSupabaseReady) {
+    if (!isSupabaseReady)
         return;
-    }
     try {
         const supabase = getSupabase();
         await supabase.from('activity_logs').insert({
@@ -227,6 +254,7 @@ const ensureSeedData = () => {
 };
 export function getDashboardSnapshot() {
     ensureSeedData();
+    expireOutdatedSubscriptions();
     const stats = {
         totalUsers: state.users.length,
         activeSubscriptions: state.subscriptions.filter((s) => s.status === 'active').length,
@@ -287,8 +315,7 @@ export async function createPaymentSubmission(input) {
         firstName: input.firstName,
         lastName: input.lastName
     });
-    await syncUserToSupabase(user);
-    const existingPending = state.payments.find((payment) => payment.user_id === user.id && payment.status === 'pending');
+    const existingPending = state.payments.find((p) => p.transaction_ref === input.transactionRef && p.status === 'pending');
     if (existingPending) {
         return { ok: true, payment: existingPending, user, duplicate: true };
     }
@@ -303,7 +330,9 @@ export async function createPaymentSubmission(input) {
         approved_by: null,
         decision_note: null,
         transaction_ref: input.transactionRef,
-        plan
+        plan,
+        network: input.network ?? null,
+        device: input.device ?? null
     };
     state.payments.push(payment);
     const activityLog = {
@@ -315,8 +344,8 @@ export async function createPaymentSubmission(input) {
         created_at: payment.submitted_at
     };
     state.activityLogs.push(activityLog);
-    await syncPaymentToSupabase(payment);
-    await syncActivityLogToSupabase(activityLog);
+    void syncPaymentToSupabase(payment);
+    void syncActivityLogToSupabase(activityLog);
     return { ok: true, payment, user, duplicate: false };
 }
 export async function updatePaymentDecision(paymentId, decision, adminId) {
@@ -329,31 +358,38 @@ export async function updatePaymentDecision(paymentId, decision, adminId) {
     if (payment.status !== 'pending') {
         throw new Error('This payment has already been processed.');
     }
-    payment.status = decision;
-    payment.approved_by = adminId;
-    payment.decision_note = decision === 'approved' ? 'Approved by admin' : 'Rejected by admin';
     const user = state.users.find((entry) => entry.id === payment.user_id);
     if (!user) {
         throw new Error('User record not found for this payment.');
     }
+    payment.status = decision;
+    payment.approved_by = adminId;
+    payment.decision_note = decision === 'approved' ? 'Approved by admin' : 'Rejected by admin';
+    let demoLink = null;
     if (decision === 'approved') {
+        expireOutdatedSubscriptions();
         const plan = (payment.plan ?? 'monthly');
         const planConfig = PLANS[plan] ?? PLANS.monthly;
-        const alreadyActive = state.subscriptions.some((subscription) => subscription.user_id === user.id && subscription.status === 'active');
-        if (!alreadyActive) {
-            const now = new Date();
-            const expiry = new Date(now.getTime() + planConfig.durationMs);
-            const subscription = {
-                id: randomUUID(),
-                user_id: user.id,
-                plan,
-                start_date: now.toISOString(),
-                expiry_date: expiry.toISOString(),
-                status: 'active'
-            };
-            state.subscriptions.push(subscription);
-            await syncSubscriptionToSupabase(subscription);
+        const existingActive = state.subscriptions.find((sub) => sub.user_id === user.id && sub.status === 'active');
+        if (existingActive) {
+            throw new Error('User already has an active subscription.');
         }
+        const now = new Date();
+        const expiry = new Date(now.getTime() + planConfig.durationMs);
+        const creds = generateDemoDnsCredentials(payment.network === 'safaricom' ? 'safari-pro' : 'ethio-pro');
+        demoLink = creds.demoLink;
+        const subscription = {
+            id: randomUUID(),
+            user_id: user.id,
+            plan,
+            start_date: now.toISOString(),
+            expiry_date: expiry.toISOString(),
+            status: 'active',
+            demo_link: creds.demoLink,
+            demo_token_hash: creds.tokenHash
+        };
+        state.subscriptions.push(subscription);
+        await syncSubscriptionToSupabase(subscription);
     }
     const activityLog = {
         id: randomUUID(),
@@ -367,19 +403,29 @@ export async function updatePaymentDecision(paymentId, decision, adminId) {
     await syncPaymentToSupabase(payment);
     await syncActivityLogToSupabase(activityLog);
     if (env.TELEGRAM_BOT_TOKEN && user.telegram_id) {
+        const activeSub = state.subscriptions.find((s) => s.user_id === user.id && s.status === 'active');
         const text = decision === 'approved'
-            ? `Payment approved.\nPlan: ${payment.plan ?? 'subscription'}\nStart: ${state.subscriptions.find(s => s.user_id === user.id && s.status === 'active')?.start_date ?? ''}\nExpiry: ${state.subscriptions.find(s => s.user_id === user.id && s.status === 'active')?.expiry_date ?? ''}`
-            : 'Your payment was rejected.';
+            ? `✅ <b>Payment Approved!</b>\n\n` +
+                `📦 <b>Plan:</b> ${String(payment.plan ?? 'monthly').toUpperCase()}\n` +
+                `🌐 <b>Your Demo Access Link:</b>\n<code>${demoLink}</code>\n\n` +
+                `⏳ <b>Expires:</b> ${activeSub ? new Date(activeSub.expiry_date).toUTCString() : ''}\n\n` +
+                `<i>Note: This is a demo access link for testing your NEXBOOST configuration.</i>`
+            : `❌ <b>Payment Rejected</b>\n\nYour payment reference <code>${payment.transaction_ref}</code> could not be verified. Please check your receipt and resubmit in NEXBOOST.`;
         void fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ chat_id: user.telegram_id, text })
+            body: JSON.stringify({
+                chat_id: user.telegram_id,
+                text,
+                parse_mode: 'HTML'
+            })
         });
     }
     return {
         ok: true,
         payment,
-        user
+        user,
+        demoLink
     };
 }
 export const notifyTelegramAdmins = async (message, paymentId, paymentProof) => {
@@ -393,13 +439,12 @@ export const notifyTelegramAdmins = async (message, paymentId, paymentProof) => 
     const replyMarkup = paymentId
         ? {
             inline_keyboard: [[
-                    { text: 'Approve', callback_data: `approve:${paymentId}` },
-                    { text: 'Reject', callback_data: `reject:${paymentId}` }
+                    { text: '✅ Approve & Send Demo DNS', callback_data: `approve:${paymentId}` },
+                    { text: '❌ Reject Payment', callback_data: `reject:${paymentId}` }
                 ]]
         }
         : undefined;
-    // The Mini App sends screenshots as Base64 data URLs.
-    const imageMatch = paymentProof?.match(/^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=\s]+)$/);
+    const imageMatch = paymentProof?.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/);
     const requests = adminIds.map(async (chatId) => {
         let response;
         if (imageMatch) {
@@ -414,10 +459,7 @@ export const notifyTelegramAdmins = async (message, paymentId, paymentProof) => 
             if (replyMarkup) {
                 form.append('reply_markup', JSON.stringify(replyMarkup));
             }
-            response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendPhoto`, {
-                method: 'POST',
-                body: form
-            });
+            response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendPhoto`, { method: 'POST', body: form });
         }
         else {
             response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
@@ -446,29 +488,33 @@ export const notifyTelegramAdmins = async (message, paymentId, paymentProof) => 
 };
 export async function activateTrialForUser(input) {
     ensureSeedData();
+    expireOutdatedSubscriptions();
     const user = upsertUser(input);
+    const trialAlreadyClaimed = state.subscriptions.some((sub) => sub.user_id === user.id && sub.plan === 'trial');
+    if (trialAlreadyClaimed) {
+        throw new Error('Free trial has already been claimed for this Telegram account.');
+    }
     const now = new Date();
     const expiry = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-    const trialExists = state.subscriptions.some((subscription) => subscription.user_id === user.id && subscription.status === 'trial');
-    let subscription;
-    if (!trialExists) {
-        subscription = {
-            id: randomUUID(),
-            user_id: user.id,
-            plan: 'trial',
-            start_date: now.toISOString(),
-            expiry_date: expiry.toISOString(),
-            status: 'trial'
-        };
-        state.subscriptions.push(subscription);
-        await syncSubscriptionToSupabase(subscription);
-    }
+    const creds = generateDemoDnsCredentials('ethio-trial');
+    const subscription = {
+        id: randomUUID(),
+        user_id: user.id,
+        plan: 'trial',
+        start_date: now.toISOString(),
+        expiry_date: expiry.toISOString(),
+        status: 'trial',
+        demo_link: creds.demoLink,
+        demo_token_hash: creds.tokenHash
+    };
+    state.subscriptions.push(subscription);
+    await syncSubscriptionToSupabase(subscription);
     const activityLog = {
         id: randomUUID(),
         user_id: user.id,
         admin_id: null,
         action: 'free_trial_activated',
-        details: '24h free trial activated for customer.',
+        details: '24h demo free trial activated.',
         created_at: now.toISOString()
     };
     state.activityLogs.push(activityLog);
@@ -480,7 +526,143 @@ export async function activateTrialForUser(input) {
             plan: 'trial',
             startDate: now.toISOString(),
             expiryDate: expiry.toISOString(),
-            status: 'trial'
+            status: 'trial',
+            demoLink: creds.demoLink
         }
     };
+}
+export function getAdminOverview() {
+    ensureSeedData();
+    expireOutdatedSubscriptions();
+    const usersWithStatus = state.users.map((u) => {
+        const latestSub = [...state.subscriptions]
+            .filter((s) => s.user_id === u.id)
+            .sort((a, b) => new Date(b.expiry_date).getTime() - new Date(a.expiry_date).getTime())[0];
+        return {
+            ...u,
+            subStatus: latestSub ? latestSub.status : 'none'
+        };
+    });
+    return {
+        totalUsers: state.users.length,
+        pendingPayments: state.payments.filter((p) => p.status === 'pending').length,
+        approvedPayments: state.payments.filter((p) => p.status === 'approved').length,
+        rejectedPayments: state.payments.filter((p) => p.status === 'rejected').length,
+        activeDns: state.subscriptions.filter((s) => s.status === 'active' || s.status === 'trial').length,
+        users: usersWithStatus
+    };
+}
+export function getPaymentsByStatus(status) {
+    ensureSeedData();
+    return state.payments
+        .filter((p) => p.status === status)
+        .sort((a, b) => new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime())
+        .map((p) => ({
+        ...p,
+        user: state.users.find((u) => u.id === p.user_id) ?? null
+    }));
+}
+export function getDemoDnsList(filter) {
+    ensureSeedData();
+    expireOutdatedSubscriptions();
+    return state.subscriptions
+        .filter((sub) => {
+        if (filter === 'active')
+            return sub.status === 'active' || sub.status === 'trial';
+        return sub.status === filter;
+    })
+        .map((sub) => ({
+        ...sub,
+        demoLink: sub.demo_link ?? null,
+        user: state.users.find((u) => u.id === sub.user_id) ?? null
+    }));
+}
+export async function issueOrResendDemoDnsForUser(userId, _adminId) {
+    const user = state.users.find((u) => u.id === userId);
+    if (!user)
+        throw new Error('User not found.');
+    const sub = [...state.subscriptions]
+        .filter((s) => s.user_id === user.id && (s.status === 'active' || s.status === 'trial'))
+        .sort((a, b) => new Date(b.expiry_date).getTime() - new Date(a.expiry_date).getTime())[0];
+    if (!sub) {
+        throw new Error('User does not have an active subscription or trial.');
+    }
+    const creds = generateDemoDnsCredentials('ethio-demo');
+    sub.demo_link = creds.demoLink;
+    sub.demo_token_hash = creds.tokenHash;
+    await syncSubscriptionToSupabase(sub);
+    if (env.TELEGRAM_BOT_TOKEN && user.telegram_id) {
+        await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                chat_id: user.telegram_id,
+                text: `🌐 <b>Your Demo Access Link:</b>\n<code>${creds.demoLink}</code>\n\n⏳ <b>Expires:</b> ${new Date(sub.expiry_date).toUTCString()}`,
+                parse_mode: 'HTML'
+            })
+        });
+    }
+    return { ok: true, demoLink: creds.demoLink };
+}
+export async function renewSubscriptionForUser(userId, plan, _adminId) {
+    const user = state.users.find((u) => u.id === userId);
+    if (!user)
+        throw new Error('User not found.');
+    const planConfig = PLANS[plan] ?? PLANS.monthly;
+    const now = new Date();
+    const expiry = new Date(now.getTime() + planConfig.durationMs);
+    const creds = generateDemoDnsCredentials('ethio-pro');
+    const subscription = {
+        id: randomUUID(),
+        user_id: user.id,
+        plan,
+        start_date: now.toISOString(),
+        expiry_date: expiry.toISOString(),
+        status: 'active',
+        demo_link: creds.demoLink,
+        demo_token_hash: creds.tokenHash
+    };
+    state.subscriptions.push(subscription);
+    await syncSubscriptionToSupabase(subscription);
+    if (env.TELEGRAM_BOT_TOKEN && user.telegram_id) {
+        await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                chat_id: user.telegram_id,
+                text: `🔄 <b>Subscription Renewed!</b>\n\n🌐 <b>New Demo Link:</b>\n<code>${creds.demoLink}</code>\n⏳ <b>Expires:</b> ${expiry.toUTCString()}`,
+                parse_mode: 'HTML'
+            })
+        });
+    }
+    return { ok: true, demoLink: creds.demoLink };
+}
+export async function revokeDemoDnsForUser(userId, _adminId) {
+    const user = state.users.find((u) => u.id === userId);
+    if (!user)
+        throw new Error('User not found.');
+    let revokedCount = 0;
+    for (const sub of state.subscriptions) {
+        if (sub.user_id === user.id && (sub.status === 'active' || sub.status === 'trial')) {
+            sub.status = 'revoked';
+            sub.demo_link = null;
+            sub.demo_token_hash = null;
+            await syncSubscriptionToSupabase(sub);
+            revokedCount++;
+        }
+    }
+    if (revokedCount === 0) {
+        throw new Error('No active Demo DNS found to revoke.');
+    }
+    if (env.TELEGRAM_BOT_TOKEN && user.telegram_id) {
+        await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                chat_id: user.telegram_id,
+                text: '🚫 Your NEXBOOST demo access has been revoked by an administrator.'
+            })
+        });
+    }
+    return { ok: true };
 }

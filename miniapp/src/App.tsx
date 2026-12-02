@@ -355,6 +355,8 @@ function renderScreen(tabId: string, props: any) {
           telegramUser={props.telegramUser}
           telegramInitData={props.telegramInitData}
           selectedPlan={props.selectedPlan}
+          selectedNetwork={props.selectedNetwork}
+          selectedDevice={props.selectedDevice}
         />
       );
     case 'status':
@@ -837,6 +839,8 @@ function ScreenPayment({
   telegramUser,
   telegramInitData,
   selectedPlan,
+  selectedNetwork,
+  selectedDevice,
 }: any) {
   const checkoutAmount = PLAN_AMOUNTS[selectedPlan === 'weekly' ? 'weekly' : 'monthly'];
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -998,25 +1002,22 @@ function ScreenPayment({
     };
 
     try {
-      await pingPaymentServer(12_000);
-      try {
-        await submitOnce(25_000);
-      } catch (error) {
-        const retryable = Boolean((error as { retryable?: boolean })?.retryable);
-        if (!retryable) {
-          throw error;
-        }
-        console.info('payment_submit_retry', { requestId, endpoint: `${API_BASE_URL}/api/payments/submit` });
-        await pingPaymentServer(12_000);
-        await submitOnce(25_000);
-      }
+      await submitOnce(18_000);
     } catch (error) {
-      console.error('Payment submission failed:', {
-        requestId,
-        name: error instanceof Error ? error.name : 'unknown'
-      });
-      setTransactionError(paymentErrorMessage(error));
-      return;
+      const retryable = Boolean((error as { retryable?: boolean })?.retryable);
+      if (!retryable) {
+        setTransactionError(paymentErrorMessage(error));
+        setIsSubmitting(false);
+        return;
+      }
+      try {
+        console.info('payment_submit_retry', { requestId, endpoint: `${API_BASE_URL}/api/payments/submit` });
+        await submitOnce(18_000);
+      } catch (retryError) {
+        setTransactionError(paymentErrorMessage(retryError));
+        setIsSubmitting(false);
+        return;
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -1430,11 +1431,9 @@ function ScreenExpired({ setActiveTab }: { setActiveTab: (tab: string) => void }
             <AlertTriangle className="w-5 h-5 text-red-400" />
           </div>
           <h3 className="text-sm font-bold text-white">Subscription Expired</h3>
-          <p className="text-[11px] text-slate-400 mt-0.5">Your personal DNS credentials have been temporarily suspended.</p>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-[#0f1524] border border-slate-800 opacity-60 mb-4">
-          <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block mb-2">Individual DNS Access</span>
+          <p className="text-[11px] text-slate-400 mt-1 max-w-[240px]">
+            Your subscription has expired. Please renew to continue using NEXBOOST.
+          </p>
           <div className="text-xs font-mono text-slate-500 line-through">ethio-pro-892.nexboost.net</div>
         </div>
 

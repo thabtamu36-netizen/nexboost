@@ -59,7 +59,17 @@ paymentsRouter.get('/my-status', (req, res) => {
     const snapshot = getDashboardSnapshot();
     const user = snapshot.users.find((u) => u.telegram_id === telegramUser.id);
     if (!user) {
-      return res.json({ ok: true, paymentStatus: 'none', demoLink: null, expiryDate: null, plan: null });
+      return res.json({
+        ok: true,
+        paymentStatus: 'none',
+        demoLink: null,
+        expiryDate: null,
+        plan: null,
+        network: null,
+        device: null,
+        subscriptionStatus: 'inactive',
+        isActive: false
+      });
     }
 
     const latestPayment = [...snapshot.payments]
@@ -70,6 +80,12 @@ paymentsRouter.get('/my-status', (req, res) => {
       .filter((s) => s.user_id === user.id && (s.status === 'active' || s.status === 'trial'))
       .sort((a, b) => new Date(b.expiry_date).getTime() - new Date(a.expiry_date).getTime())[0];
 
+    const isActive = Boolean(
+      activeSub &&
+      new Date(activeSub.expiry_date).getTime() > Date.now() &&
+      (activeSub.status === 'active' || activeSub.status === 'trial')
+    );
+
     return res.json({
       ok: true,
       paymentStatus: latestPayment?.status ?? 'none',
@@ -79,7 +95,10 @@ paymentsRouter.get('/my-status', (req, res) => {
       demoLink: activeSub?.demo_link ?? null,
       expiryDate: activeSub?.expiry_date ?? null,
       plan: activeSub?.plan ?? latestPayment?.plan ?? null,
-      subscriptionStatus: activeSub?.status ?? 'inactive'
+      network: latestPayment?.network ?? null,
+      device: latestPayment?.device ?? null,
+      subscriptionStatus: isActive ? activeSub?.status ?? 'inactive' : 'inactive',
+      isActive
     });
   } catch (error) {
     return res.status(401).json({

@@ -137,6 +137,9 @@ export default function App() {
   } | null>(null);
 
   const [timeLeft, setTimeLeft] = useState({ hours: 23, minutes: 54, seconds: 18 });
+  const [renewMode, setRenewMode] = useState(false);
+  const [activeSubscriptionNotice, setActiveSubscriptionNotice] = useState('');
+  const [renewalProfileLoaded, setRenewalProfileLoaded] = useState(false);
 
   const goHome = () => {
     setEngagementAccepted(false);
@@ -198,36 +201,76 @@ export default function App() {
   }, [paymentStatus]);
 
   useEffect(() => {
+    const renewRequested = new URLSearchParams(window.location.search).get('mode') === 'renew';
+    setRenewMode(renewRequested);
+
     const telegramWindow = window as Window & {
       Telegram?: {
         WebApp?: {
           initData: string;
           ready: () => void;
           expand: () => void;
-          initDataUnsafe?: {
-            user?: TelegramUser;
-          };
+          initDataUnsafe?: { user?: TelegramUser };
         };
       };
     };
 
     const webApp = telegramWindow.Telegram?.WebApp;
-    if (!webApp) {
-      return;
-    }
+    if (!webApp) return;
 
     setIsTelegramContext(true);
     webApp.ready();
     webApp.expand();
 
-    // Keep the signed authentication data in memory only.
-    setTelegramInitData(webApp.initData ?? '');
-
+    const initData = webApp.initData ?? '';
+    setTelegramInitData(initData);
 
     const user = webApp.initDataUnsafe?.user ?? null;
-    if (user) {
-      setTelegramUser(user);
-    }
+    if (user) setTelegramUser(user);
+
+    if (!renewRequested || !initData) return;
+
+    void fetch(`${API_BASE_URL}/api/payments/my-status`, {
+      headers: { Authorization: `tma ${initData}` },
+      cache: 'no-store'
+    }).then(async (response) => {
+      const profile = await response.json().catch(() => null);
+      if (!response.ok || !profile?.ok) return;
+
+      setRenewalProfileLoaded(true);
+
+      if (profile.plan === 'weekly' || profile.plan === 'monthly') {
+        setSelectedPlan(profile.plan);
+      }
+      if (profile.network === 'ethio' || profile.network === 'safaricom') {
+        setSelectedNetwork(profile.network);
+      }
+      if (profile.device === 'android' || profile.device === 'iphone') {
+        setSelectedDevice(profile.device);
+      }
+
+      if (profile.isActive) {
+        setActiveSubscriptionNotice(
+          profile.expiryDate
+            ? `Your subscription is still active until ${new Date(profile.expiryDate).toLocaleString()}. Avoid duplicate payment.`
+            : 'Your subscription is still active. Avoid duplicate payment.'
+        );
+      } else {
+        setActiveSubscriptionNotice('');
+      }
+
+      if (profile.device === 'android' || profile.device === 'iphone') {
+        setActiveTab('payment');
+      } else {
+        setActiveTab('device');
+      }
+
+      if (profile.paymentStatus === 'pending' || profile.paymentStatus === 'approved' || profile.paymentStatus === 'rejected') {
+        setPaymentStatus(profile.paymentStatus);
+      }
+    }).catch(() => {
+      setActiveTab('device');
+    });
   }, []);
 
   useEffect(() => {
@@ -324,6 +367,10 @@ export default function App() {
               setTransactionError,
               paymentSubmission,
               setPaymentSubmission,
+              renewMode,
+              renewalProfileLoaded,
+              activeSubscriptionNotice,
+              setActiveSubscriptionNotice,
             })}
           </div>
 
@@ -343,9 +390,9 @@ function renderScreen(tabId: string, props: any) {
     case 'plans':
       return <ScreenPlans setActiveTab={props.setActiveTab} selectedPlan={props.selectedPlan} setSelectedPlan={props.setSelectedPlan} />;
     case 'network':
-      return <ScreenNetwork selectedNetwork={props.selectedNetwork} setSelectedNetwork={props.setSelectedNetwork} setActiveTab={props.setActiveTab} engagementAccepted={props.engagementAccepted} setEngagementAccepted={props.setEngagementAccepted} />;
+      return <ScreenNetwork selectedNetwork={props.selectedNetwork} setSelectedNetwork={props.setSelectedNetwork} setActiveTab={props.setActiveTab} />;
     case 'device':
-      return <ScreenDevice selectedDevice={props.selectedDevice} setSelectedDevice={props.setSelectedDevice} setActiveTab={props.setActiveTab} engagementAccepted={props.engagementAccepted} setEngagementAccepted={props.setEngagementAccepted} />;
+      return <ScreenDevice selectedDevice={props.selectedDevice} setSelectedDevice={props.setSelectedDevice} setActiveTab={props.setActiveTab} />;
     case 'free_trial':
       return <ScreenFreeTrial {...props} />;
     case 'payment':
@@ -365,8 +412,6 @@ function renderScreen(tabId: string, props: any) {
         paymentStatus={props.paymentStatus}
         paymentMethod={props.paymentMethod}
         transactionId={props.txnRef}
-        paymentSubmission={props.paymentSubmission}
-        setPaymentStatus={props.setPaymentStatus}
         goBack={props.goBack}
         goHome={props.goHome}
       />;
@@ -415,7 +460,7 @@ function ScreenWelcome({
 
         <h1 className="text-2xl font-black text-white tracking-tight">NEXBOOST</h1>
         <p className="text-xs font-semibold text-cyan-400 tracking-widest uppercase mt-0.5">
-          Play Better • Connect Faster • Win More
+          Play Better â€¢ Connect Faster â€¢ Win More
         </p>
 
         <p className="text-xs text-slate-400 mt-4 leading-relaxed max-w-[260px]">
@@ -841,6 +886,7 @@ function ScreenPayment({
   selectedPlan,
   selectedNetwork,
   selectedDevice,
+  activeSubscriptionNotice,
 }: any) {
   const checkoutAmount = PLAN_AMOUNTS[selectedPlan === 'weekly' ? 'weekly' : 'monthly'];
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -1189,12 +1235,18 @@ function ScreenPayment({
         </div>
       </div>
 
+      {activeSubscriptionNotice ? (
+        <div className="mb-4 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-[11px] leading-relaxed text-amber-200">
+          âš ï¸ {activeSubscriptionNotice}
+        </div>
+      ) : null}
+
       <button
         onClick={handleSubmit}
         disabled={isSubmitting}
         className="mt-4 w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950 font-bold text-xs uppercase tracking-wider hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60 transition flex items-center justify-center gap-2"
       >
-        <span>{isSubmitting ? 'Submitting Payment…' : 'Submit Payment'}</span>
+        <span>{isSubmitting ? 'Submitting Paymentâ€¦' : 'Submit Payment'}</span>
         <ArrowRight className="w-4 h-4" />
       </button>
 
@@ -1206,7 +1258,7 @@ function ScreenPayment({
           <li className="flex items-start gap-2">
             <span className="text-emerald-400 font-bold">1.</span>
             <span>
-              Your selected plan (<strong className="text-white">{selectedPlan === 'weekly' ? 'Weekly' : 'Monthly'}</strong> — {checkoutAmount.toFixed(2)} ETB) and payment method (<strong className="text-white">{paymentMethod === 'telebirr' ? 'Telebirr' : 'CBE'}</strong>).
+              Your selected plan (<strong className="text-white">{selectedPlan === 'weekly' ? 'Weekly' : 'Monthly'}</strong> â€” {checkoutAmount.toFixed(2)} ETB) and payment method (<strong className="text-white">{paymentMethod === 'telebirr' ? 'Telebirr' : 'CBE'}</strong>).
             </span>
           </li>
           <li className="flex items-start gap-2">
@@ -1231,18 +1283,16 @@ function ScreenPaymentStatus({
   paymentStatus,
   paymentMethod,
   transactionId,
-  paymentSubmission,
   setActiveTab,
 }: {
   paymentStatus: 'pending' | 'approved' | 'rejected';
   paymentMethod: string;
   transactionId: string;
-  paymentSubmission?: { submittedAt?: string; transactionId?: string; method?: string } | null;
   setActiveTab: (tab: string) => void;
 }) {
   const displayMethod = paymentMethod === 'telebirr' ? 'Telebirr' : 'CBE';
-  const displayTransactionId = transactionId || paymentSubmission?.transactionId || 'Not available';
-  const submittedAt = paymentSubmission?.submittedAt ? new Date(paymentSubmission.submittedAt).toLocaleString() : 'Pending';
+  const displayTransactionId = transactionId || 'Not available';
+  const submittedAt = 'Pending';
 
   if (paymentStatus === 'approved') {
     return (
@@ -1413,49 +1463,11 @@ function ScreenPremiumDashboard({ copiedDns, copyToClipboard, setupOs, setSetupO
       </div>
 
       <button
-        onClick={() => setActiveTab('expired')}
-        className="mt-4 w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-400 border border-slate-800 text-[11px] font-semibold transition"
-      >
-        Simulate Subscription Expiry
-      </button>
-    </div>
-  );
-}
-
-function ScreenExpired({ setActiveTab }: { setActiveTab: (tab: string) => void }) {
-  return (
-    <div className="flex-1 p-5 flex flex-col justify-between">
-      <div>
-        <div className="p-4 rounded-2xl bg-gradient-to-r from-red-950/60 to-slate-900 border border-red-500/40 text-center flex flex-col items-center mb-4">
-          <div className="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/30 flex items-center justify-center mb-2">
-            <AlertTriangle className="w-5 h-5 text-red-400" />
-          </div>
-          <h3 className="text-sm font-bold text-white">Subscription Expired</h3>
-          <p className="text-[11px] text-slate-400 mt-1 max-w-[240px]">
-            Your subscription has expired. Please renew to continue using NEXBOOST.
-          </p>
-          <div className="text-xs font-mono text-slate-500 line-through">ethio-pro-892.nexboost.net</div>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-[#0e1424] border border-slate-800 text-xs space-y-2">
-          <div className="font-bold text-slate-200">Quick Renewal Options:</div>
-          <div className="flex justify-between items-center py-1.5 border-b border-slate-800/80 text-[11px]">
-            <span className="text-slate-300">Monthly VIP Pro (Recommended)</span>
-            <span className="font-bold text-cyan-400">349.99 ETB</span>
-          </div>
-          <div className="flex justify-between items-center py-1.5 text-[11px]">
-            <span className="text-slate-300">Weekly Access</span>
-            <span className="font-bold text-slate-300">149.99 ETB</span>
-          </div>
-        </div>
-      </div>
-
-      <button
         onClick={() => setActiveTab('plans')}
         className="mt-4 w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950 font-bold text-xs uppercase tracking-wider hover:opacity-95 transition flex items-center justify-center gap-2"
       >
         <RefreshCw className="w-4 h-4" />
-        <span>Renew Subscription Now</span>
+        Renew Subscription
       </button>
     </div>
   );
@@ -1533,7 +1545,7 @@ function ScreenAdmin() {
                 </div>
 
                 <div className="flex items-center justify-between text-[11px] text-slate-400">
-                  <span>{user.plan} • {user.method}</span>
+                  <span>{user.plan} â€¢ {user.method}</span>
                   <code className="bg-black/50 px-1.5 py-0.5 rounded text-cyan-400 font-mono text-[10px]">{user.ref}</code>
                 </div>
 
@@ -1561,3 +1573,4 @@ function ScreenAdmin() {
     </div>
   );
 }
+

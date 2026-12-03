@@ -42,6 +42,24 @@ function expireOutdatedSubscriptions() {
         if ((sub.status === 'active' || sub.status === 'trial') && new Date(sub.expiry_date).getTime() <= nowMs) {
             sub.status = 'expired';
             void syncSubscriptionToSupabase(sub);
+            const user = state.users.find((entry) => entry.id === sub.user_id);
+            if (env.TELEGRAM_BOT_TOKEN && user?.telegram_id) {
+                void fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        chat_id: user.telegram_id,
+                        text: '⌛ <b>Your NEXBOOST subscription has expired.</b> Reactivate now to continue.',
+                        parse_mode: 'HTML',
+                        reply_markup: {
+                            inline_keyboard: [[{
+                                        text: '🔄 Reactivate NEXBOOST',
+                                        web_app: { url: `${env.MINIAPP_BASE_URL}?mode=renew` }
+                                    }]]
+                        }
+                    })
+                });
+            }
         }
     }
 }
@@ -372,7 +390,9 @@ export async function updatePaymentDecision(paymentId, decision, adminId) {
         const planConfig = PLANS[plan] ?? PLANS.monthly;
         const existingActive = state.subscriptions.find((sub) => sub.user_id === user.id && sub.status === 'active');
         if (existingActive) {
-            throw new Error('User already has an active subscription.');
+            existingActive.status = 'expired';
+            existingActive.expiry_date = new Date().toISOString();
+            await syncSubscriptionToSupabase(existingActive);
         }
         const now = new Date();
         const expiry = new Date(now.getTime() + planConfig.durationMs);
@@ -417,7 +437,13 @@ export async function updatePaymentDecision(paymentId, decision, adminId) {
             body: JSON.stringify({
                 chat_id: user.telegram_id,
                 text,
-                parse_mode: 'HTML'
+                parse_mode: 'HTML',
+                reply_markup: {
+                    inline_keyboard: [[{
+                                text: '🚀 OPEN NEXBOOST',
+                                web_app: { url: env.MINIAPP_BASE_URL }
+                            }]]
+                }
             })
         });
     }
@@ -439,8 +465,8 @@ export const notifyTelegramAdmins = async (message, paymentId, paymentProof) => 
     const replyMarkup = paymentId
         ? {
             inline_keyboard: [[
-                    { text: '✅ Approve & Send Demo DNS', callback_data: `approve:${paymentId}` },
-                    { text: '❌ Reject Payment', callback_data: `reject:${paymentId}` }
+                    { text: '✅ APPROVE PAYMENT', callback_data: `approve:${paymentId}` },
+                    { text: '❌ REJECT PAYMENT', callback_data: `reject:${paymentId}` }
                 ]]
         }
         : undefined;
